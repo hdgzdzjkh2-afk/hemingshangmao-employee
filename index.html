@@ -190,18 +190,22 @@ tbody tr:hover{background:#f8fafc}
     </div>
     <div class="filter-panel" id="deptPanel">
       <div class="filter-row">
-        <div class="fg" style="min-width:160px">
-          <label>部名称</label>
+        <div class="fg" style="min-width:150px">
+          <label>归属（必填）</label>
+          <input id="newOwnerInput" placeholder="如：亚马逊 / 财务" onkeydown="if(event.key==='Enter')addDeptEntry()">
+        </div>
+        <div class="fg" style="min-width:140px">
+          <label>部（可留空）</label>
           <input id="newPartInput" placeholder="如：运营部" onkeydown="if(event.key==='Enter')addDeptEntry()">
         </div>
-        <div class="fg" style="min-width:160px">
-          <label>组名称（可留空，只建部）</label>
+        <div class="fg" style="min-width:150px">
+          <label>组（可留空）</label>
           <div style="display:flex;gap:6px">
             <input id="newGroupInput" placeholder="如：晚柠组" style="flex:1" onkeydown="if(event.key==='Enter')addDeptEntry()">
             <button class="btn btn-sm btn-primary" onclick="addDeptEntry()">添加</button>
           </div>
         </div>
-        <div style="font-size:11px;color:var(--text3);align-self:flex-end;padding-bottom:8px">员工部门将保存为「部-组」</div>
+        <div style="font-size:11px;color:var(--text3);align-self:flex-end;padding-bottom:8px;max-width:200px">只填归属=末级部门（如财务）；填归属+部+组=三级</div>
       </div>
       <div id="deptTagList" style="margin-top:10px"></div>
     </div>
@@ -229,7 +233,8 @@ tbody tr:hover{background:#f8fafc}
       <div class="form-grid">
         <div class="form-group"><label class="req">姓名</label><input id="f_name" placeholder="员工姓名"></div>
         <div class="form-group"><label>性别</label><select id="f_gender"><option value="">请选择</option><option value="男">男</option><option value="女">女</option></select></div>
-        <div class="form-group"><label class="req">部</label><select id="f_dept_part" onchange="onFormPartChange()"><option value="">请选择部</option></select></div>
+        <div class="form-group"><label class="req">归属</label><select id="f_dept_owner" onchange="onFormOwnerChange()"><option value="">请选择归属</option></select></div>
+        <div class="form-group"><label>部</label><select id="f_dept_part" onchange="onFormPartChange()"><option value="">请选择部</option></select></div>
         <div class="form-group"><label>组</label><select id="f_dept_group"><option value="">请选择组</option></select></div>
         <div class="form-group"><label>职位</label><input id="f_position" placeholder="如：产品经理"></div>
         <div class="form-group"><label>出生年月</label><input type="month" id="f_birth_date"></div>
@@ -321,6 +326,8 @@ async function ghPut(path, content, sha, msg) {
 }
 
 // ====== DEPARTMENTS ======
+// 三级结构：departments = [{name:'亚马逊', parts:[{name:'鸿升部', groups:['无言组']}]}]
+// 员工 department 存完整路径：'归属-部-组' / '归属-部' / '归属'（末级归属）
 async function loadDepts() {
   try {
     const res = await fetch(`${API_URL}/${DEPTS_PATH}?ref=${BRANCH}`, {
@@ -330,10 +337,19 @@ async function loadDepts() {
     const info = await res.json();
     deptsSha = info.sha;
     const raw = JSON.parse(decodeURIComponent(escape(atob(info.content))));
-    // 兼容旧格式（字符串数组）与新格式 [{name, groups}]
-    departments = (Array.isArray(raw) ? raw : [])
-      .map(d => typeof d === 'string' ? { name: d, groups: [] } : d)
-      .filter(d => d && d.name);
+    if (!Array.isArray(raw)) { departments = []; return; }
+    // 兼容旧格式（[{name,groups}] 或字符串数组）→ 全部归入「亚马逊」
+    if (raw.length && !raw.some(x => x && Array.isArray(x.parts))) {
+      departments = [{ name: '亚马逊', parts: raw.filter(x => x && (typeof x==='string' || x.name)).map(d => {
+        const o = typeof d === 'string' ? { name: d } : d;
+        return { name: o.name, groups: [...(o.groups||[])] };
+      }) }];
+    } else {
+      departments = raw.filter(x => x && x.name).map(o => ({
+        name: o.name,
+        parts: (o.parts||[]).filter(p=>p&&p.name).map(p => ({ name: p.name, groups: [...(p.groups||[])] }))
+      }));
+    }
   } catch(e) { departments = []; }
 }
 
@@ -353,60 +369,74 @@ async function saveDepts() {
 }
 
 async function addDeptEntry() {
+  const owner = document.getElementById('newOwnerInput').value.trim();
   const part = document.getElementById('newPartInput').value.trim();
   const grp = document.getElementById('newGroupInput').value.trim();
-  if (!part) return toast('请输入部名称', 'error');
-  let d = departments.find(x => x.name === part);
-  if (!d) {
-    d = { name: part, groups: [] };
-    departments.push(d);
+  if (!owner) return toast('请输入归属名称', 'error');
+  let o = departments.find(x => x.name === owner);
+  if (!o) {
+    o = { name: owner, parts: [] };
+    departments.push(o);
     departments.sort((a,b) => a.name.localeCompare(b.name, 'zh'));
   }
-  if (grp) {
-    if (d.groups.includes(grp)) return toast('「' + part + '」下已有「' + grp + '」', 'error');
-    d.groups.push(grp);
-    d.groups.sort((a,b) => a.localeCompare(b, 'zh'));
+  if (grp && !part) return toast('添加小组需要先填写部名称', 'error');
+  if (part) {
+    let p = o.parts.find(x => x.name === part);
+    if (!p) {
+      p = { name: part, groups: [] };
+      o.parts.push(p);
+      o.parts.sort((a,b) => a.name.localeCompare(b.name, 'zh'));
+    }
+    if (grp) {
+      if (p.groups.includes(grp)) return toast('「' + owner + '-' + part + '」下已有「' + grp + '」', 'error');
+      p.groups.push(grp);
+      p.groups.sort((a,b) => a.localeCompare(b, 'zh'));
+    }
   }
   await saveDepts();
+  document.getElementById('newOwnerInput').value = '';
   document.getElementById('newPartInput').value = '';
   document.getElementById('newGroupInput').value = '';
-  toast(grp ? '已添加 ' + part + ' - ' + grp : '已添加 ' + part, 'success');
+  toast(grp ? '已添加 ' + owner + ' - ' + part + ' - ' + grp : part ? '已添加 ' + owner + ' - ' + part : '已添加归属 ' + owner, 'success');
   render();
 }
 
-async function removeDeptGroup(partName, groupName) {
-  const full = partName + '-' + groupName;
-  const usedBy = employees.filter(e => e.department === full || e.department === groupName);
-  let confirmMsg = `确定要删除「${full}」吗？`;
-  if (usedBy.length > 0) {
-    confirmMsg += `\n注意：该组被 ${usedBy.length} 名员工使用，删除将清空这些员工的部门字段。`;
-  }
+async function removeDeptGroup(ownerName, partName, groupName) {
+  const full = ownerName + '-' + partName + '-' + groupName;
+  const usedBy = employees.filter(e => e.department === full || e.department === partName + '-' + groupName || e.department === groupName);
+  let confirmMsg = `确定要删除小组「${full}」吗？`;
+  if (usedBy.length > 0) confirmMsg += `\n注意：该组被 ${usedBy.length} 名员工使用，删除将清空这些员工的部门字段。`;
   if (!confirm(confirmMsg)) return;
-  const d = departments.find(x => x.name === partName);
-  if (d) d.groups = d.groups.filter(g => g !== groupName);
+  const o = departments.find(x => x.name === ownerName);
+  const p = o && o.parts.find(x => x.name === partName);
+  if (p) p.groups = p.groups.filter(g => g !== groupName);
   await saveDepts();
   if (usedBy.length > 0) {
-    employees.forEach(e => { if (e.department === full || e.department === groupName) e.department = ''; });
+    employees.forEach(e => { if ([full, partName + '-' + groupName, groupName].includes(e.department)) e.department = ''; });
     await saveData('清空已删除小组的员工部门字段');
   }
   toast('小组已删除', 'success');
   render();
 }
 
-async function removeDeptPart(partName) {
-  const d = departments.find(x => x.name === partName);
-  const groups = d ? d.groups : [];
-  const usedBy = employees.filter(e => e.department === partName || (e.department||'').startsWith(partName + '-') || groups.includes(e.department));
-  let confirmMsg = `确定要删除部「${partName}」吗？` + (groups.length ? `\n其下的 ${groups.length} 个小组将一并删除。` : '');
-  if (usedBy.length > 0) {
-    confirmMsg += `\n注意：该部被 ${usedBy.length} 名员工使用，删除将清空这些员工的部门字段。`;
-  }
+async function removeDeptPart(ownerName, partName) {
+  const o = departments.find(x => x.name === ownerName);
+  const p = o && o.parts.find(x => x.name === partName);
+  const groups = p ? p.groups : [];
+  const full = ownerName + '-' + partName;
+  const usedBy = employees.filter(e => {
+    const d = e.department || '';
+    return d === full || d.startsWith(full + '-') || d === partName || groups.includes(d);
+  });
+  let confirmMsg = `确定要删除部「${full}」吗？` + (groups.length ? `\n其下的 ${groups.length} 个小组将一并删除。` : '');
+  if (usedBy.length > 0) confirmMsg += `\n注意：该部被 ${usedBy.length} 名员工使用，删除将清空这些员工的部门字段。`;
   if (!confirm(confirmMsg)) return;
-  departments = departments.filter(x => x.name !== partName);
+  if (o) o.parts = o.parts.filter(x => x.name !== partName);
   await saveDepts();
   if (usedBy.length > 0) {
     employees.forEach(e => {
-      if (e.department === partName || (e.department||'').startsWith(partName + '-') || groups.includes(e.department)) e.department = '';
+      const d = e.department || '';
+      if (d === full || d.startsWith(full + '-') || d === partName || groups.includes(d)) e.department = '';
     });
     await saveData('清空已删除部的员工部门字段');
   }
@@ -414,23 +444,57 @@ async function removeDeptPart(partName) {
   render();
 }
 
+async function removeDeptOwner(ownerName) {
+  const o = departments.find(x => x.name === ownerName);
+  const parts = o ? o.parts : [];
+  const usedBy = employees.filter(e => {
+    const d = e.department || '';
+    return d === ownerName || d.startsWith(ownerName + '-');
+  });
+  let confirmMsg = `确定要删除归属「${ownerName}」吗？` + (parts.length ? `\n其下的 ${parts.length} 个部将一并删除。` : '');
+  if (usedBy.length > 0) confirmMsg += `\n注意：该归属被 ${usedBy.length} 名员工使用，删除将清空这些员工的部门字段。`;
+  if (!confirm(confirmMsg)) return;
+  departments = departments.filter(x => x.name !== ownerName);
+  await saveDepts();
+  if (usedBy.length > 0) {
+    employees.forEach(e => { const d = e.department || ''; if (d === ownerName || d.startsWith(ownerName + '-')) e.department = ''; });
+    await saveData('清空已删除归属的员工部门字段');
+  }
+  toast('归属已删除', 'success');
+  render();
+}
+
 function getDeptTree() {
-  // departments: [{name, groups}]；legacy = 员工档案中存在、但不属于任何已管理部/组的值
-  const tree = departments.map(d => ({ name: d.name, groups: [...(d.groups||[])] }));
+  // departments: [{name:归属, parts:[{name:部, groups:[组]}]}]
+  const tree = departments.map(o => ({
+    name: o.name,
+    parts: (o.parts||[]).map(p => ({ name: p.name, groups: [...(p.groups||[])] }))
+  }));
   const legacy = new Set();
+  const valid = getAllDeptValues(tree);
   employees.map(e=>e.department).filter(Boolean).forEach(v => {
-    const matched = tree.some(d => v === d.name || d.groups.includes(v) || v.startsWith(d.name + '-'));
+    const matched = valid.has(v) || [...valid].some(x => v.startsWith(x + '-'));
     if (!matched) legacy.add(v);
   });
   return { tree, legacy: [...legacy].sort() };
 }
 
+// 归属树里所有「有效」完整值：归属、归属-部、归属-部-组
+function getAllDeptValues(tree) {
+  const vals = new Set();
+  (tree || departments).forEach(o => {
+    vals.add(o.name);
+    (o.parts||[]).forEach(p => {
+      vals.add(o.name + '-' + p.name);
+      (p.groups||[]).forEach(g => vals.add(o.name + '-' + p.name + '-' + g));
+    });
+  });
+  return vals;
+}
+
 function getAllDepts() {
-  // 所有可选部门完整值：部本身、部-组、员工档案中的遗留值
   const { tree, legacy } = getDeptTree();
-  const vals = [];
-  tree.forEach(d => { vals.push(d.name); d.groups.forEach(g => vals.push(d.name + '-' + g)); });
-  return [...new Set([...vals, ...legacy])].sort();
+  return [...new Set([...getAllDeptValues(tree), ...legacy])].sort();
 }
 
 // ====== AUTH ======
@@ -655,16 +719,25 @@ function render() {
 function buildDeptFilterOptions(selected) {
   const { tree, legacy } = getDeptTree();
   let html = '';
-  tree.forEach(d => {
-    if (d.groups.length === 0) {
-      html += `<option value="${escHtml(d.name)}" ${d.name===selected?'selected':''}>${escHtml(d.name)}</option>`;
+  tree.forEach(o => {
+    // 没有部的归属（如总经办/财务）：直接作为末级选项
+    if (o.parts.length === 0) {
+      html += `<option value="${escHtml(o.name)}" ${o.name===selected?'selected':''}>${escHtml(o.name)}</option>`;
       return;
     }
-    html += `<optgroup label="${escHtml(d.name)}">`;
-    html += `<option value="${escHtml(d.name)}" ${d.name===selected?'selected':''}>${escHtml(d.name)}（整部）</option>`;
-    d.groups.forEach(g => {
-      const v = d.name + '-' + g;
-      html += `<option value="${escHtml(v)}" ${v===selected?'selected':''}>${escHtml(g)}</option>`;
+    html += `<optgroup label="${escHtml(o.name)}">`;
+    html += `<option value="${escHtml(o.name)}" ${o.name===selected?'selected':''}>${escHtml(o.name)}（整归属）</option>`;
+    o.parts.forEach(p => {
+      const pv = o.name + '-' + p.name;
+      if (p.groups.length === 0) {
+        html += `<option value="${escHtml(pv)}" ${pv===selected?'selected':''}>　${escHtml(p.name)}</option>`;
+        return;
+      }
+      html += `<option value="${escHtml(pv)}" ${pv===selected?'selected':''}>　${escHtml(p.name)}（整部）</option>`;
+      p.groups.forEach(g => {
+        const gv = pv + '-' + g;
+        html += `<option value="${escHtml(gv)}" ${gv===selected?'selected':''}>　　${escHtml(g)}</option>`;
+      });
     });
     html += '</optgroup>';
   });
@@ -679,37 +752,46 @@ function renderDeptTags() {
   const el = document.getElementById('deptTagList');
   const { tree, legacy } = getDeptTree();
   if (tree.length === 0 && legacy.length === 0) {
-    el.innerHTML = '<span style="font-size:12px;color:var(--text3)">暂无部门，请在上方添加部、组</span>';
+    el.innerHTML = '<span style="font-size:12px;color:var(--text3)">暂无归属，请在上方添加</span>';
     return;
   }
   let html = '';
-  tree.forEach(d => {
-    const partCount = employees.filter(e => e.department === d.name || (e.department||'').startsWith(d.name + '-')).length;
-    html += `<div style="margin-bottom:12px">
-      <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">
-        <span style="display:inline-flex;align-items:center;gap:6px;background:var(--primary);color:#fff;padding:4px 14px;border-radius:20px;font-size:12px;font-weight:600;">
-          🏢 ${escHtml(d.name)}<span style="opacity:.75;font-size:10px">${partCount}人</span>
-          <button onclick="removeDeptPart('${escHtml(d.name)}')" style="background:none;border:none;cursor:pointer;color:#fff;opacity:.8;font-size:14px;line-height:1;padding:0" title="删除整个部">×</button>
+  tree.forEach(o => {
+    const ownerCount = employees.filter(e => e.department === o.name || (e.department||'').startsWith(o.name + '-')).length;
+    html += `<div style="margin-bottom:14px;padding-bottom:12px;border-bottom:1px solid var(--border)">
+      <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">
+        <span style="display:inline-flex;align-items:center;gap:6px;background:var(--primary);color:#fff;padding:5px 14px;border-radius:20px;font-size:12px;font-weight:600;">
+          🏢 ${escHtml(o.name)}<span style="opacity:.75;font-size:10px">${ownerCount}人</span>
+          <button onclick="removeDeptOwner('${escHtml(o.name)}')" style="background:none;border:none;cursor:pointer;color:#fff;opacity:.8;font-size:14px;line-height:1;padding:0" title="删除整个归属">×</button>
         </span>
+        ${o.parts.length === 0 ? '<span style="font-size:11px;color:var(--text3)">末级部门（无下属部/组）</span>' : ''}
       </div>`;
-    if (d.groups.length === 0) {
-      html += `<div style="font-size:11px;color:var(--text3);margin-left:8px">暂无小组</div>`;
-    } else {
-      html += `<div style="display:flex;flex-wrap:wrap;gap:6px;margin-left:8px">`;
-      d.groups.forEach(g => {
-        const v = d.name + '-' + g;
-        const count = employees.filter(e => e.department === v || e.department === g).length;
-        html += `<span style="display:inline-flex;align-items:center;gap:4px;background:#eef2ff;color:var(--primary);padding:4px 12px;border-radius:20px;font-size:12px;">
-          ${escHtml(g)}${count > 0 ? `<span style="opacity:.7;font-size:10px">(${count})</span>` : ''}
-          <button onclick="removeDeptGroup('${escHtml(d.name)}','${escHtml(g)}')" style="background:none;border:none;cursor:pointer;color:var(--text3);font-size:14px;line-height:1;padding:0" title="删除小组">×</button>
+    o.parts.forEach(p => {
+      const pv = o.name + '-' + p.name;
+      const partCount = employees.filter(e => e.department === pv || (e.department||'').startsWith(pv + '-') || e.department === p.name).length;
+      html += `<div style="margin:6px 0 6px 10px">
+        <span style="display:inline-flex;align-items:center;gap:6px;background:#dbeafe;color:#1d4ed8;padding:4px 12px;border-radius:20px;font-size:12px;font-weight:500;">
+          ${escHtml(p.name)}<span style="opacity:.7;font-size:10px">${partCount}人</span>
+          <button onclick="removeDeptPart('${escHtml(o.name)}','${escHtml(p.name)}')" style="background:none;border:none;cursor:pointer;color:#1d4ed8;opacity:.7;font-size:14px;line-height:1;padding:0" title="删除部">×</button>
         </span>`;
-      });
+      if (p.groups.length > 0) {
+        html += `<div style="display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 0 14px">`;
+        p.groups.forEach(g => {
+          const gv = pv + '-' + g;
+          const count = employees.filter(e => e.department === gv || e.department === pv + '-' + g || e.department === g).length;
+          html += `<span style="display:inline-flex;align-items:center;gap:4px;background:#eef2ff;color:var(--primary);padding:4px 12px;border-radius:20px;font-size:12px;">
+            ${escHtml(g)}${count > 0 ? `<span style="opacity:.7;font-size:10px">(${count})</span>` : ''}
+            <button onclick="removeDeptGroup('${escHtml(o.name)}','${escHtml(p.name)}','${escHtml(g)}')" style="background:none;border:none;cursor:pointer;color:var(--text3);font-size:14px;line-height:1;padding:0" title="删除小组">×</button>
+          </span>`;
+        });
+        html += `</div>`;
+      }
       html += `</div>`;
-    }
+    });
     html += `</div>`;
   });
   if (legacy.length > 0) {
-    html += `<div style="margin-bottom:6px;font-size:11px;color:var(--text3)">以下为历史数据（未归类到部），编辑员工时重新选择即可归类：</div><div style="display:flex;flex-wrap:wrap;gap:6px;margin-left:8px">`;
+    html += `<div style="margin-bottom:6px;font-size:11px;color:var(--text3)">以下为历史数据（未归类），编辑员工时重新选择即可归类：</div><div style="display:flex;flex-wrap:wrap;gap:6px;margin-left:8px">`;
     legacy.forEach(v => {
       const count = employees.filter(e => e.department === v).length;
       html += `<span style="display:inline-flex;align-items:center;gap:4px;background:#f1f5f9;color:#64748b;padding:4px 12px;border-radius:20px;font-size:12px;">
@@ -839,39 +921,65 @@ function openEditModal(id) {
 }
 function clearForm() {
   ['f_name','f_gender','f_position','f_birth_date','f_hire_date','f_strengths','f_weaknesses','f_previous_job','f_personality','f_employment_type','f_remarks'].forEach(id=>document.getElementById(id).value='');
-  buildFormDeptOptions('', '');
+  buildFormDeptOptions('', '', '');
 }
 
-// ====== DEPT FORM (部-组) ======
-function buildFormDeptOptions(selectedPart, selectedGroup) {
+// ====== DEPT FORM (归属-部-组) ======
+// selectedOwner/selectedPart/selectedGroup 为下拉的选中值（部/组是短名，不含归属前缀）
+function buildFormDeptOptions(selectedOwner, selectedPart, selectedGroup) {
   const { tree, legacy } = getDeptTree();
-  const partSel = document.getElementById('f_dept_part');
-  let opts = '<option value="">请选择部</option>';
-  tree.forEach(d => { opts += `<option value="${escHtml(d.name)}" ${d.name===selectedPart?'selected':''}>${escHtml(d.name)}</option>`; });
-  if (selectedPart && !tree.some(d => d.name === selectedPart)) {
-    opts += `<option value="${escHtml(selectedPart)}" selected>${escHtml(selectedPart)}（旧）</option>`;
-  }
-  partSel.innerHTML = opts;
+  const oSel = document.getElementById('f_dept_owner');
+  const pSel = document.getElementById('f_dept_part');
   const gSel = document.getElementById('f_dept_group');
-  let gopts = '<option value="">请选择组</option>';
-  const d = tree.find(x => x.name === selectedPart);
-  if (d) d.groups.forEach(g => { gopts += `<option value="${escHtml(g)}" ${g===selectedGroup?'selected':''}>${escHtml(g)}</option>`; });
-  if (selectedGroup && (!d || !d.groups.includes(selectedGroup))) {
-    gopts += `<option value="${escHtml(selectedGroup)}" selected>${escHtml(selectedGroup)}${d ? '' : '（旧）'}</option>`;
+
+  // 归属
+  let oopts = '<option value="">请选择归属</option>';
+  tree.forEach(o => { oopts += `<option value="${escHtml(o.name)}" ${o.name===selectedOwner?'selected':''}>${escHtml(o.name)}</option>`; });
+  if (selectedOwner && !tree.some(o => o.name === selectedOwner)) {
+    oopts += `<option value="${escHtml(selectedOwner)}" selected>${escHtml(selectedOwner)}（旧）</option>`;
+  }
+  oSel.innerHTML = oopts;
+
+  // 部（随归属联动）
+  let popts = '<option value="">无（归属即末级）</option>';
+  const owner = tree.find(x => x.name === selectedOwner);
+  if (owner) owner.parts.forEach(p => { popts += `<option value="${escHtml(p.name)}" ${p.name===selectedPart?'selected':''}>${escHtml(p.name)}</option>`; });
+  if (selectedPart && (!owner || !owner.parts.some(p => p.name === selectedPart))) {
+    popts += `<option value="${escHtml(selectedPart)}" selected>${escHtml(selectedPart)}（旧）</option>`;
+  }
+  pSel.innerHTML = popts;
+
+  // 组（随部联动）
+  let gopts = '<option value="">无（不分组）</option>';
+  const part = owner && owner.parts.find(x => x.name === selectedPart);
+  if (part) part.groups.forEach(g => { gopts += `<option value="${escHtml(g)}" ${g===selectedGroup?'selected':''}>${escHtml(g)}</option>`; });
+  if (selectedGroup && (!part || !part.groups.includes(selectedGroup))) {
+    gopts += `<option value="${escHtml(selectedGroup)}" selected>${escHtml(selectedGroup)}${part ? '' : '（旧）'}</option>`;
   }
   gSel.innerHTML = gopts;
 }
-function onFormPartChange() { buildFormDeptOptions(document.getElementById('f_dept_part').value, ''); }
+function onFormOwnerChange() { buildFormDeptOptions(document.getElementById('f_dept_owner').value, '', ''); }
+function onFormPartChange() { buildFormDeptOptions(document.getElementById('f_dept_owner').value, document.getElementById('f_dept_part').value, ''); }
 function setFormDept(dep) {
-  if (!dep) return buildFormDeptOptions('', '');
-  const pi = dep.indexOf('-');
-  const part = pi > 0 ? dep.slice(0, pi) : '';
-  const grp = pi > 0 ? dep.slice(pi + 1) : dep;
-  buildFormDeptOptions(part, grp);
+  if (!dep) return buildFormDeptOptions('', '', '');
+  const seg = dep.split('-');
+  // 完整路径：归属[-部][-组]；兼容旧值（部-组 / 组名）
+  const { tree } = getDeptTree();
+  if (tree.some(o => o.name === seg[0])) {
+    buildFormDeptOptions(seg[0]||'', seg[1]||'', seg[2]||'');
+  } else {
+    // 旧格式：整段当部名
+    buildFormDeptOptions('', seg[0]||'', seg[1]||'');
+  }
 }
 function getFormDept() {
+  const owner = document.getElementById('f_dept_owner').value;
   const part = document.getElementById('f_dept_part').value;
   const grp = document.getElementById('f_dept_group').value;
+  if (owner && part && grp) return owner + '-' + part + '-' + grp;
+  if (owner && part) return owner + '-' + part;
+  if (owner) return owner;
+  // 兼容未选归属的旧录入
   if (part && grp) return part + '-' + grp;
   if (part) return part;
   if (grp) return grp;
