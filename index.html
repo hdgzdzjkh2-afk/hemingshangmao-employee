@@ -645,7 +645,32 @@ function render() {
   const terminated = terminatedList.length;
   const ages = activeList.map(e=>calcAgeRaw(e.birth_date)).filter(a=>!isNaN(a));
   const avgAge = ages.length > 0 ? (ages.reduce((s,a)=>s+a,0)/ages.length).toFixed(1) : '-';
+  // 部门归属卡片（按指定顺序：总经办、亚马逊、SHEIN、仓储采购、会计、人资行政）
+  const OWNER_STYLE = {
+    '总经办': ['🏛️', '#eef2ff', '#4f46e5'],
+    '亚马逊': ['📦', '#dbeafe', '#2563eb'],
+    'SHEIN': ['👗', '#fce7f3', '#db2777'],
+    '仓储采购': ['🚚', '#ffedd5', '#ea580c'],
+    '会计': ['💰', '#dcfce7', '#16a34a'],
+    '人资行政': ['👤', '#f3e8ff', '#9333ea']
+  };
+  const OWNER_ORDER = ['总经办','亚马逊','SHEIN','仓储采购','会计','人资行政'];
+  const treeOwners = getDeptTree().tree.map(o => o.name);
+  const ownerList = [...OWNER_ORDER.filter(n => treeOwners.includes(n)), ...treeOwners.filter(n => !OWNER_ORDER.includes(n))];
+  const ownerRowHtml = ownerList.map(o => {
+    const ol = statList.filter(e => e.department === o || (e.department||'').startsWith(o + '-'));
+    const oact = ol.filter(e => !isLeft(e)).length;
+    const st = OWNER_STYLE[o] || ['🏢', '#eef2ff', '#4f46e5'];
+    return `<div class="stat-card ${dept===o?'stat-active':''}" onclick="filterByOwner('${escHtml(o)}')" title="点击只看${escHtml(o)}">
+      <div class="stat-icon" style="background:${st[1]};color:${st[2]}">${st[0]}</div>
+      <div><div class="stat-num">${ol.length}</div><div class="stat-label">${escHtml(o)}<span class="stat-pct">在职${oact}</span></div></div>
+    </div>`;
+  }).join('');
   document.getElementById('statsRow').innerHTML = `
+    <div class="stat-group-title"><span>部门归属</span></div>
+    <div class="stat-group" style="grid-template-columns:repeat(${Math.min(ownerList.length || 6, 6)},minmax(0,1fr))">
+    ${ownerRowHtml}
+    </div>
     <div class="stat-group-title"><span>在职</span></div>
     <div class="stat-group" style="grid-template-columns:repeat(6,minmax(0,1fr))">
     <div class="stat-card ${filters.activeOnly && !filters.gender && !filters.empType?'stat-active':''}" onclick="filterByStat('all')" title="点击查看全部在职员工"><div class="stat-icon" style="background:#dbeafe;color:#2563eb">👥</div><div><div class="stat-num">${activeTotal}</div><div class="stat-label">在职员工</div></div></div>
@@ -876,6 +901,13 @@ function applyFilters() {
 function resetFilters() {
   filters = { dept:'', position:'', gender:'', ageMin:'', ageMax:'', hireFrom:'', hireTo:'', empType:'', activeOnly:true };
   ['filt_dept','filt_position','filt_gender','filt_age_min','filt_age_max','filt_hire_from','filt_hire_to','filt_emp_type'].forEach(id=>document.getElementById(id).value='');
+  updateFilterBadge();
+  render();
+}
+
+// ====== OWNER CARD FILTER ======
+function filterByOwner(name) {
+  filters.dept = (filters.dept === name) ? '' : name;
   updateFilterBadge();
   render();
 }
