@@ -756,31 +756,39 @@ function renderDeptTags() {
     return;
   }
   let html = '';
+  const isLeft = e => e.employment_type === '已离职' || e.employment_type === '已淘汰';
   tree.forEach(o => {
-    const ownerCount = employees.filter(e => e.department === o.name || (e.department||'').startsWith(o.name + '-')).length;
+    const ownerEmp = employees.filter(e => e.department === o.name || (e.department||'').startsWith(o.name + '-'));
+    const ownerCount = ownerEmp.length;
+    const ownerLeft = ownerEmp.filter(isLeft).length;
+    // 直属该归属、但未分配到任何部/组的人（department 恰好等于归属名）
+    const directEmp = employees.filter(e => e.department === o.name);
     html += `<div style="margin-bottom:14px;padding-bottom:12px;border-bottom:1px solid var(--border)">
       <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">
         <span style="display:inline-flex;align-items:center;gap:6px;background:var(--primary);color:#fff;padding:5px 14px;border-radius:20px;font-size:12px;font-weight:600;">
-          🏢 ${escHtml(o.name)}<span style="opacity:.75;font-size:10px">${ownerCount}人</span>
+          🏢 ${escHtml(o.name)}<span style="opacity:.85;font-size:10px" title="总人数（含离职/淘汰）">${ownerCount}人${ownerLeft?`·在职${ownerCount-ownerLeft}` : ''}</span>
           <button onclick="removeDeptOwner('${escHtml(o.name)}')" style="background:none;border:none;cursor:pointer;color:#fff;opacity:.8;font-size:14px;line-height:1;padding:0" title="删除整个归属">×</button>
         </span>
         ${o.parts.length === 0 ? '<span style="font-size:11px;color:var(--text3)">末级部门（无下属部/组）</span>' : ''}
       </div>`;
     o.parts.forEach(p => {
       const pv = o.name + '-' + p.name;
-      const partCount = employees.filter(e => e.department === pv || (e.department||'').startsWith(pv + '-') || e.department === p.name).length;
+      const partEmp = employees.filter(e => e.department === pv || (e.department||'').startsWith(pv + '-') || e.department === p.name);
+      const partCount = partEmp.length;
+      const partLeft = partEmp.filter(isLeft).length;
       html += `<div style="margin:6px 0 6px 10px">
         <span style="display:inline-flex;align-items:center;gap:6px;background:#dbeafe;color:#1d4ed8;padding:4px 12px;border-radius:20px;font-size:12px;font-weight:500;">
-          ${escHtml(p.name)}<span style="opacity:.7;font-size:10px">${partCount}人</span>
+          ${escHtml(p.name)}<span style="opacity:.8;font-size:10px" title="总人数（含离职/淘汰）">${partCount}人${partLeft?`·在职${partCount-partLeft}` : ''}</span>
           <button onclick="removeDeptPart('${escHtml(o.name)}','${escHtml(p.name)}')" style="background:none;border:none;cursor:pointer;color:#1d4ed8;opacity:.7;font-size:14px;line-height:1;padding:0" title="删除部">×</button>
         </span>`;
       if (p.groups.length > 0) {
         html += `<div style="display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 0 14px">`;
         p.groups.forEach(g => {
           const gv = pv + '-' + g;
-          const count = employees.filter(e => e.department === gv || e.department === pv + '-' + g || e.department === g).length;
+          const gEmp = employees.filter(e => e.department === gv || e.department === pv + '-' + g || e.department === g);
+          const gLeft = gEmp.filter(isLeft).length;
           html += `<span style="display:inline-flex;align-items:center;gap:4px;background:#eef2ff;color:var(--primary);padding:4px 12px;border-radius:20px;font-size:12px;">
-            ${escHtml(g)}${count > 0 ? `<span style="opacity:.7;font-size:10px">(${count})</span>` : ''}
+            ${escHtml(g)}${gEmp.length > 0 ? `<span style="opacity:.7;font-size:10px">(${gEmp.length}人${gLeft?`·在职${gEmp.length-gLeft}` : ''})</span>` : ''}
             <button onclick="removeDeptGroup('${escHtml(o.name)}','${escHtml(p.name)}','${escHtml(g)}')" style="background:none;border:none;cursor:pointer;color:var(--text3);font-size:14px;line-height:1;padding:0" title="删除小组">×</button>
           </span>`;
         });
@@ -788,6 +796,15 @@ function renderDeptTags() {
       }
       html += `</div>`;
     });
+    // 直属该归属、未分部/组的人——单独列出，避免「归属人数 ≠ 各部人数之和」
+    if (directEmp.length > 0) {
+      const dLeft = directEmp.filter(isLeft).length;
+      html += `<div style="margin:8px 0 0 10px">
+        <span style="display:inline-flex;align-items:center;gap:4px;background:#fef3c7;color:#92400e;padding:4px 12px;border-radius:20px;font-size:12px;" title="只填了归属、未分配部和组的员工">
+          📌 直属未分组<span style="opacity:.8;font-size:10px">(${directEmp.length}人${dLeft?`·在职${directEmp.length-dLeft}` : ''})</span>
+        </span>
+      </div>`;
+    }
     html += `</div>`;
   });
   if (legacy.length > 0) {
