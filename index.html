@@ -614,10 +614,9 @@ function render() {
 
   // Stats: 基于「不含性别/类型筛选」的结果，这样点击卡片筛选时其它卡片不会塌陷
   const isLeft = e => e.employment_type === '已离职' || e.employment_type === '已淘汰';
-  const statList = (() => {
+  const baseList = (() => {
     let l = [...employees];
     if (search) l = l.filter(e => e.name.toLowerCase().includes(search)||e.position.toLowerCase().includes(search)||e.department.toLowerCase().includes(search));
-    if (dept) l = l.filter(e => e.department === dept || (e.department||'').startsWith(dept + '-'));
     if (position) l = l.filter(e => e.position === position);
     if (filters.ageMin) l = l.filter(e => { const a = calcAgeRaw(e.birth_date); return !isNaN(a) && a >= parseInt(filters.ageMin); });
     if (filters.ageMax) l = l.filter(e => { const a = calcAgeRaw(e.birth_date); return !isNaN(a) && a <= parseInt(filters.ageMax); });
@@ -625,6 +624,7 @@ function render() {
     if (filters.hireTo) l = l.filter(e => e.hire_date && e.hire_date <= filters.hireTo);
     return l;
   })();
+  const statList = dept ? baseList.filter(e => e.department === dept || (e.department||'').startsWith(dept + '-')) : baseList;
   const activeList = statList.filter(e => !isLeft(e));
   const activeTotal = activeList.length;
   const pct = n => activeTotal > 0 ? (n * 100 / activeTotal).toFixed(1) + '%' : '';
@@ -656,19 +656,19 @@ function render() {
   };
   const OWNER_ORDER = ['总经办','亚马逊','SHEIN','仓储采购','会计','人资行政'];
   const treeOwners = getDeptTree().tree.map(o => o.name);
-  const ownerList = [...OWNER_ORDER.filter(n => treeOwners.includes(n)), ...treeOwners.filter(n => !OWNER_ORDER.includes(n))];
-  const ownerRowHtml = ownerList.map(o => {
-    const ol = statList.filter(e => e.department === o || (e.department||'').startsWith(o + '-'));
-    const oact = ol.filter(e => !isLeft(e)).length;
+  const ownerNames = [...OWNER_ORDER.filter(n => treeOwners.includes(n)), ...treeOwners.filter(n => !OWNER_ORDER.includes(n))];
+  const ownerRowHtml = ownerNames.map(o => {
+    // 用 baseList（不含部门筛选），这样选中某个卡片时其它卡片人数不会变成 0
+    const oact = baseList.filter(e => (e.department === o || (e.department||'').startsWith(o + '-')) && !isLeft(e)).length;
     const st = OWNER_STYLE[o] || ['🏢', '#eef2ff', '#4f46e5'];
-    return `<div class="stat-card ${dept===o?'stat-active':''}" onclick="filterByOwner('${escHtml(o)}')" title="点击只看${escHtml(o)}">
+    return `<div class="stat-card ${dept===o?'stat-active':''}" onclick="filterByOwner('${escHtml(o)}')" title="点击只看${escHtml(o)}在职员工">
       <div class="stat-icon" style="background:${st[1]};color:${st[2]}">${st[0]}</div>
-      <div><div class="stat-num">${ol.length}</div><div class="stat-label">${escHtml(o)}<span class="stat-pct">在职${oact}</span></div></div>
+      <div><div class="stat-num">${oact}</div><div class="stat-label">${escHtml(o)}</div></div>
     </div>`;
   }).join('');
   document.getElementById('statsRow').innerHTML = `
-    <div class="stat-group-title"><span>部门归属</span></div>
-    <div class="stat-group" style="grid-template-columns:repeat(${Math.min(ownerList.length || 6, 6)},minmax(0,1fr))">
+    <div class="stat-group-title"><span>部门归属（在职）</span></div>
+    <div class="stat-group" style="grid-template-columns:repeat(${Math.min(ownerNames.length || 6, 6)},minmax(0,1fr))">
     ${ownerRowHtml}
     </div>
     <div class="stat-group-title"><span>在职</span></div>
@@ -907,7 +907,11 @@ function resetFilters() {
 
 // ====== OWNER CARD FILTER ======
 function filterByOwner(name) {
-  filters.dept = (filters.dept === name) ? '' : name;
+  const isOn = filters.dept === name;
+  filters.dept = isOn ? '' : name;
+  if (!isOn) { filters.activeOnly = true; filters.empType = ''; filters.gender = ''; }
+  document.getElementById('filt_gender').value = filters.gender;
+  document.getElementById('filt_emp_type').value = filters.empType;
   updateFilterBadge();
   render();
 }
