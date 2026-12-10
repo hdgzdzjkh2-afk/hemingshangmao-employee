@@ -29,23 +29,30 @@
     ]
   },
   {
-    "name": "希音",
-    "parts": []
-  },
-  {
     "name": "总经办",
     "parts": []
   },
   {
-    "name": "财务",
+    "name": "SHEIN",
+    "parts": [
+      {
+        "name": "业务部",
+        "groups": [
+          "来单组"
+        ]
+      }
+    ]
+  },
+  {
+    "name": "仓储采购",
     "parts": []
   },
   {
-    "name": "人事",
+    "name": "会计",
     "parts": []
   },
   {
-    "name": "仓储",
+    "name": "人资行政",
     "parts": []
   }
 ]
